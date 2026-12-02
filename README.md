@@ -11,13 +11,16 @@ CV-related status. Manual `/set_status` remains in Cynthia.
 ## Installation
 
 Install a Cynthia build with plugin support and Python 3.11, then choose one
-Paddle runtime in the bot's virtual environment:
+Paddle runtime in the bot's virtual environment. See
+[CyCapture](https://github.com/serenagrace/cycapture) for its system packages.
+
+CPU:
 
 ```bash
 python -m pip install "paddlepaddle==3.2.2"
 ```
 
-For a compatible NVIDIA CUDA 12.6 host, use this instead:
+For a compatible NVIDIA CUDA 12.6 host, use GPU instead:
 
 ```bash
 python -m pip install "paddlepaddle-gpu==3.2.2" \
@@ -37,10 +40,6 @@ repository = "https://github.com/serenagrace/cycv.git"
 ```
 
 Optionally add CyAPI from `https://github.com/serenagrace/cyapi.git`. Install
-plugins as the non-root environment owner and restart Cynthia. For development,
-install `.[dev]`, run `pre-commit install`, and run `python -m pytest`.
-
-To bump the package version, run `python bin/bump_version.py patch` (or
-`minor`, `major`, or an explicit `X.Y.Z`); add `--dry-run` to preview it.
+plugins as the non-root environment owner and restart Cynthia.
 
 Licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
