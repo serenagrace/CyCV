@@ -4,9 +4,11 @@
 [![Tests](https://github.com/serenagrace/cycv/actions/workflows/tests.yml/badge.svg)](https://github.com/serenagrace/cycv/actions/workflows/tests.yml)
 
 Computer vision, SSIM scene matching, and encounter tracking for Cynthia.
-CyCapture is required; CyAPI is optional and enables the SSIM API and OBS
-pane. The plugin also supplies `/show`, `/set_hunt`, `/clear_hunt`, and automatic
-CV-related status. Manual `/set_status` remains in Cynthia.
+CyCapture is required; CyAPI is optional and enables the SSIM API and OBS pane.
+Overlay templates are included without requiring CyStream. The plugin also
+supplies `/show`, `/set_hunt`, `/clear_hunt`, `/pokemon`,
+`/ev`, and automatic CV-related status. The lookup commands use
+`pokemonDB_dataset.csv` on the drive. Manual `/set_status` remains in Cynthia.
 
 ## Installation
 

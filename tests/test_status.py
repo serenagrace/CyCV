@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 from cynthia.utils.drive import Drive
-from cynthia.utils.encounters import encounter_log_name
 from cynthia.utils.namespace import Namespace
 
+from cycv.encounters import encounter_log_name
 from cycv.status import StatusCog, game_image_asset, setup, teardown
 
 

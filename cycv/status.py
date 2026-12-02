@@ -8,12 +8,13 @@ import time
 import unicodedata
 
 import discord
-from cynthia.utils.encounters import (
+from discord.ext import commands, tasks
+
+from cycv.encounters import (
     average_interval_ms,
     encounter_log_name,
     parse_encounter_log,
 )
-from discord.ext import commands, tasks
 
 GAME_IMAGE_ASSETS = {
     "pokemon home": "pokemon_home_icon",

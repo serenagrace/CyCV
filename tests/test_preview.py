@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 from cynthia.utils.ipc import DaemonUnavailable
-from cynthia.utils.preview import PNG_SIGNATURE
 
 from cycv.applications import show
 from cycv.cv import CVDaemon
+from cycv.preview import PNG_SIGNATURE
 
 
 def fixture_preview(tmp_path):

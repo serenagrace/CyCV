@@ -6,10 +6,12 @@ from contextlib import AsyncExitStack
 import discord
 from cynthia.utils.auth import is_owner
 from cynthia.utils.embeds import error_embed
-from cynthia.utils.encounters import encounter_log_name
 from cynthia.utils.ipc import IPCError
-from cynthia.utils.preview import preview_file
 from discord import app_commands
+
+from cycv.encounters import encounter_log_name
+from cycv.notices import deliver
+from cycv.preview import preview_file
 
 logger = logging.getLogger(__name__)
 
@@ -74,4 +76,25 @@ async def clear_hunt(interaction: discord.Interaction):
     await interaction.followup.send("Hunt cleared.")
 
 
-__application__ = (set_hunt, clear_hunt, show)
+class CVApplications:
+    def __init__(self, bot):
+        self.bot = bot
+
+    async def __ainit__(self):
+        handlers = self.bot.daemon_notice_handlers
+        previous = getattr(self.bot, "_cycv_notice_handler", None)
+        if previous is not None:
+            handlers.unregister("cv.shiny", previous)
+
+        async def handler(content, *, alert=False):
+            if "cycv" in self.bot.plugins.active:
+                await deliver(self.bot, content, alert=alert)
+
+        handlers.register("cv.shiny", handler)
+        self.bot._cycv_notice_handler = handler
+
+    def apps(self):
+        return (set_hunt, clear_hunt, show)
+
+
+__application__ = CVApplications

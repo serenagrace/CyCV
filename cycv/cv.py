@@ -16,18 +16,23 @@ from pathlib import Path
 import cv2
 import discord
 import numpy
-from cynthia.utils.log import get_logger, quiet_ocr
+from cynthia.utils.log import get_logger
+
+from cycv.log import quiet_ocr
 
 quiet_ocr()
 
 from cycapture.frames import FB0
+from cycapture.streamcfg import CV_FPS
 from cycapture.uvc import UVC
 from cynthia.daemons.daemon import Daemon
-from cynthia.utils.encounters import encounter_log_name
 from cynthia.utils.ipc import DaemonUnavailable
-from cynthia.utils.streamcfg import CV_FPS
 from rapidfuzz import fuzz, process
 from skimage.metrics import structural_similarity as ssim
+
+from cycv.encounters import encounter_log_name
+
+from .manager import CVPolicy
 
 logger = get_logger(__name__, logging.INFO)
 SCENE_SCALE = 0.5  # scenes are compared on a half-size frame
@@ -405,6 +410,9 @@ class CVDaemon(Daemon):
     WORKER_IPC = True
     CONFIG_SECTION = "cv"
     OPTIONAL_PEERS = ("NXBTDaemon",)
+    AUTO_RESTART = True
+    MONITOR_HEARTBEAT = True
+    MANAGER_POLICY = CVPolicy
 
     def __init__(self, dman):
         """Create shared state and start the computer-vision worker."""
@@ -694,7 +702,7 @@ class CVDaemon(Daemon):
 
             asyncio.run(main_task())
 
-        super().__init__(dman, dman.drive, ring=True)
+        super().__init__(dman, dman.drive, resources=("cycapture.video",))
         self.ns.heartbeat = time.time()
         self.uns.cv_frame_time = 0
         self.uns.ssim_scores = []

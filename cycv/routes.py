@@ -4,9 +4,10 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from cycapture.timing import SnapshotHistory, configured_delays
-from cynthia.web import render_overlay
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
+
+from cycv.presentation import render_overlay
 
 
 def create_router(context):
@@ -42,4 +43,9 @@ def create_router(context):
             ]
         }
 
+    router.cynthia_web_config_paths = (
+        "cystream.delay_ms",
+        "obsfeed.delay_ms",
+        "obs.overlay_lag_ms",
+    )
     return router

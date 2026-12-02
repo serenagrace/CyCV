@@ -24,9 +24,7 @@ def manager_for(tmp_path, manager, ring, name):
         uns=manager.Namespace(),
         namespaces=manager.dict(),
         pending_state={},
-        ring=ring,
-        native_ring=None,
-        audio_ring=None,
+        resources={"cycapture.video": ring},
         endpoints={name: str(tmp_path / "daemon.sock")},
     )
 
