@@ -32,16 +32,14 @@ python -m pip install "paddlepaddle-gpu==3.2.2" \
 Do not install both runtimes. Add the plugins to `plugins.toml`:
 
 ```toml
-[[plugins]]
-name = "cycapture"
-repository = "https://github.com/serenagrace/cycapture.git"
-
-[[plugins]]
-name = "cycv"
-repository = "https://github.com/serenagrace/cycv.git"
+plugins = ["serenagrace/cycapture", "serenagrace/cycv"]
 ```
 
-Optionally add CyAPI from `https://github.com/serenagrace/cyapi.git`. Install
+Shorthand requires Cynthia 2.0.3 or later. Merge entries into your existing
+`plugins` array. Older hosts require explicitly named `[[plugins]]`
+entries with full GitHub URLs.
+
+Optionally add `"serenagrace/cyapi"` to the same array. Install
 plugins as the non-root environment owner and restart Cynthia.
 
 ## Development
