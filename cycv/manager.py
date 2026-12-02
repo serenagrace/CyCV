@@ -1,4 +1,4 @@
-"""CV-owned capture health reporting for the independent guardian."""
+"""CV-owned capture health reporting for the independent Rowan supervisor."""
 
 import logging
 from types import SimpleNamespace

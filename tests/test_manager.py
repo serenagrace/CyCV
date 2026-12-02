@@ -30,19 +30,19 @@ def test_capture_no_signal_snapshot_uses_existing_threshold_and_unknown_state():
     dman.running_daemons["CVDaemon"] = cv
     dman.uns.ssim_scores = [("elgato_no_signal", 0.91)]
     dman._update_health(set())
-    assert dman.guardian_health["capture_no_signal"] is True
+    assert dman.rowan_health["capture_no_signal"] is True
     dman.uns.ssim_scores = [("elgato_no_signal", 0.9)]
     dman._update_health(set())
-    assert dman.guardian_health["capture_no_signal"] is False
+    assert dman.rowan_health["capture_no_signal"] is False
     dman.uns.ssim_scores = [("elgato_no_signal", 0.99)]
     dman._update_health({"CVDaemon"})
-    assert dman.guardian_health["capture_no_signal"] is None
+    assert dman.rowan_health["capture_no_signal"] is None
 
     class BrokenProxy:
         def __getattribute__(self, name):
             raise RuntimeError("proxy unavailable")
 
     dman.uns = BrokenProxy()
-    assert dman.guardian_health["capture_no_signal"] is None
+    assert dman.rowan_health["capture_no_signal"] is None
     dman._update_health(set())
-    assert dman.guardian_health["capture_no_signal"] is None
+    assert dman.rowan_health["capture_no_signal"] is None
