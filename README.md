@@ -44,4 +44,11 @@ repository = "https://github.com/serenagrace/cycv.git"
 Optionally add CyAPI from `https://github.com/serenagrace/cyapi.git`. Install
 plugins as the non-root environment owner and restart Cynthia.
 
+## Development
+
+Install the Python 3.11 development dependencies, then run
+`env/bin/pre-commit install --install-hooks` to enable formatting checks on
+commits and pushes. Activate `env` before running `bin/black.sh` to format the
+project.
+
 Licensed under GPL-3.0-or-later; see [LICENSE](LICENSE).
