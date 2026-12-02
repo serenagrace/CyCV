@@ -1,5 +1,8 @@
 # CyCV
 
+[![Cynthia](https://img.shields.io/github/v/release/serenagrace/cynthia?label=Cynthia)](https://github.com/serenagrace/cynthia)
+[![Tests](https://github.com/serenagrace/cycv/actions/workflows/tests.yml/badge.svg)](https://github.com/serenagrace/cycv/actions/workflows/tests.yml)
+
 Computer vision, SSIM scene matching, and encounter tracking for Cynthia.
 CyCapture is required; CyAPI is optional and enables the SSIM API and OBS
 pane. The plugin also supplies `/show`, `/set_hunt`, `/clear_hunt`, and automatic
