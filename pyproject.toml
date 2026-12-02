@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cycv"
+version = "0.1.0"
+description = "Computer vision and hunt tracking for Cynthia"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "cynthia>=1.10.2,<2",
+    "cycapture>=0.1.0,<1",
+    "numpy<2.0.0",
+    "opencv-python-headless<5.1",
+    "paddleocr==3.7.0",
+    "rapidfuzz",
+    "scikit-image",
+]
+
+[project.optional-dependencies]
+cpu = ["paddlepaddle==3.2.2"]
+gpu = ["paddlepaddle-gpu==3.2.2"]
+dev = ["pytest", "black", "isort", "pre-commit", "httpx"]
+
+[tool.cynthia.plugin]
+api = 1
+name = "cycv"
+requires = ["cycapture"]
+applications = ["cycv.applications"]
+daemons = ["cycv.cv:CVDaemon"]
+cogs = ["cycv.status"]
+replaces = ["CVDaemon"]
+web = ["cycv.routes:create_router"]
+
+[tool.setuptools.package-data]
+cycv = ["scenes/*.png"]
+
+[tool.setuptools.packages.find]
+include = ["cycv*"]
+
+[tool.isort]
+profile = "black"
+py_version = 311
+
+[tool.black]
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
