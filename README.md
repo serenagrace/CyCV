@@ -39,6 +39,10 @@ Shorthand requires Cynthia 2.0.3 or later. Merge entries into your existing
 `plugins` array. Older hosts require explicitly named `[[plugins]]`
 entries with full GitHub URLs.
 
+Cynthia 2.0.4 or later can resolve required plugins from their
+`dependency_repositories` metadata. On older hosts, list each required
+plugin explicitly as shown above.
+
 Optionally add `"serenagrace/cyapi"` to the same array. Install
 plugins as the non-root environment owner and restart Cynthia.
 
