@@ -45,6 +45,10 @@ plugin explicitly as shown above.
 
 Optionally add `"serenagrace/cyapi"` to the same array. Install
 plugins as the non-root environment owner and restart Cynthia.
+Set `cycv.api_enabled` or `cycv.overlay_enabled` to false to disable the SSIM
+API or its pane independently. Both default to true. Set
+`cycv.allow_cv_update_status` to false to prevent CV status submissions without
+disabling detection.
 
 ## Development
 

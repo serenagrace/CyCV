@@ -1,8 +1,6 @@
-"""Cog that updates Discord activity and publishes user status."""
+"""Submit computer-vision status to Cynthia's status authority."""
 
 import asyncio
-import itertools
-import json
 import re
 import time
 import unicodedata
@@ -49,45 +47,81 @@ def game_image_asset(game):
 HOME_HOLD_SECONDS = 5
 
 
-class StatusCog(commands.Cog):
+class CVStatusCog(commands.Cog):
     """Derive bot and rich-presence status from daemon state."""
 
     def __init__(self, bot):
-        """Initialize status state and the rotating hunt activity cycle."""
         self.bot = bot
-        self.status_cycle = None
-        self.bot_activity = None
         self.user_activity = None
         self.home_since = None
 
     async def cog_load(self):
-        """Start the periodic presence and user-status update tasks."""
-        self.set_status.start()
+        """Start the periodic status producer."""
         self.update_status.start()
 
     async def cog_unload(self):
         """Stop status readers before the daemon manager is shut down."""
-        loops = (self.set_status, self.update_status)
-        pending = [loop.get_task() for loop in loops if loop.get_task() is not None]
-        for loop in loops:
-            loop.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        task = self.update_status.get_task()
+        self.update_status.cancel()
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+        self.bot.status_authority.remove("cycv")
 
     @tasks.loop(seconds=3.0)
     async def update_status(self):
-        """Refresh status data and write the user-facing status file."""
+        """Submit a current snapshot without modifying Discord presence."""
+        if not self.bot.config.get("cycv.allow_cv_update_status", True):
+            self.bot.status_authority.remove("cycv")
+            return
+        self.bot.status_authority.declare(
+            "cycv",
+            {
+                "game": {"description": "Detected game."},
+                "status_details": {"description": "Current hunt or manual status."},
+                "status_description": {"description": "Current encounter count."},
+                "hunt": {"description": "Current hunt target."},
+                "hunt_total_ms": {"description": "Elapsed hunt wall time."},
+                "hunt_active_ms": {"description": "Hunt time excluding pauses."},
+            },
+        )
         bot_activity, self.user_activity = await self.get_status()
-        if bot_activity != self.bot_activity:
-            self.bot_activity = bot_activity
-            if isinstance(self.bot_activity, list):
-                self.status_cycle = itertools.cycle(self.bot_activity)
-            else:
-                self.status_cycle = None
-        if self.bot.drive.enabled:
-            with self.bot.drive.open("user_status.json", "w") as f:
-                json.dump(self.user_activity, f, indent=4)
-            with self.bot.drive.open("activity_stats.json", "w") as f:
-                json.dump(self.get_activity_stats(), f, indent=4)
+        stats = self.get_activity_stats()
+        rich = self.user_activity or {}
+
+        def hunt_duration(active):
+            start = stats.get("hunt_started")
+            if start is None:
+                return None
+            now = int(time.time() * 1000)
+            end = (stats.get("hunt_stopped_at") or now) if active else now
+            correction = stats.get("hunt_correction_ms", 0) if active else 0
+            return max(0, end - start - correction)
+
+        self.bot.status_authority.set_activities(
+            "cycv",
+            (
+                bot_activity
+                if isinstance(bot_activity, list)
+                else ([bot_activity] if bot_activity is not None else [])
+            ),
+        )
+        self.bot.status_authority.update(
+            "cycv",
+            {
+                "user_status": self.user_activity,
+                "activity_stats": stats,
+                "game": rich.get("name"),
+                "status_details": rich.get("details"),
+                "status_description": rich.get("state"),
+                "hunt": stats.get("hunt"),
+                "hunt_started": stats.get("hunt_started"),
+                "hunt_stopped_at": stats.get("hunt_stopped_at"),
+                "hunt_correction_ms": stats.get("hunt_correction_ms"),
+                "hunt_total_ms": lambda: hunt_duration(False),
+                "hunt_active_ms": lambda: hunt_duration(True),
+                "last_encounter": stats.get("last_encounter"),
+            },
+        )
 
     def get_activity_stats(self):
         """Return raw timestamps (epoch ms) for the site to turn into durations.
@@ -100,8 +134,9 @@ class StatusCog(commands.Cog):
         if self.bot.args.hunt:
             stats["hunt"] = self.bot.args.hunt
             stats["self_encounter"] = self.self_encounter()
-        if self.bot.vars.status.text is not None:
-            stats["status"] = self.bot.vars.status.text
+        text = self.bot.status_authority.manual()["text"]
+        if text is not None:
+            stats["status"] = text
         if self.bot.args.hunt and self.bot.drive.enabled:
             with self.bot.drive.open(
                 encounter_log_name(self.bot.args.hunt), "r", touch=True
@@ -128,18 +163,11 @@ class StatusCog(commands.Cog):
         except (EOFError, OSError):
             return False
 
-    @tasks.loop(seconds=15.0)
-    async def set_status(self):
-        """Update Discord presence, rotating through hunt activity values."""
-        activity = self.bot_activity
-        if self.status_cycle is not None:
-            activity = next(self.status_cycle)
-        await self.bot.change_presence(activity=activity)
-
     async def get_status(self):
         """Build Discord and rich-presence status from computer-vision state."""
         bot_activity = None
         user_activity = None
+        manual = self.bot.status_authority.manual()
 
         def tryload(bot):
             """Return the computer-vision daemon namespace when available."""
@@ -151,8 +179,8 @@ class StatusCog(commands.Cog):
 
         ns = tryload(self.bot)
         if ns is None:
-            if self.bot.vars.status.text is not None:
-                bot_activity = discord.CustomActivity(name=self.bot.vars.status.text)
+            if manual["text"] is not None:
+                bot_activity = discord.CustomActivity(name=manual["text"])
             return bot_activity, user_activity
 
         detected_game = (ns.game or "").strip()
@@ -221,20 +249,20 @@ class StatusCog(commands.Cog):
                         },
                         "assets": {"large_image": large_image},
                     }
-                elif self.bot.vars.status.text is not None:
+                elif manual["text"] is not None:
                     bot_activity = [
                         discord.Game(name=game),
-                        discord.CustomActivity(name=self.bot.vars.status.text),
+                        discord.CustomActivity(name=manual["text"]),
                     ]
                     user_activity = {
                         "type": "playing",
                         "name": game,
-                        "details": self.bot.vars.status.text,
+                        "details": manual["text"],
                         "assets": {"large_image": large_image},
                     }
-                    if self.bot.vars.status.start is not None:
+                    if manual["start"] is not None:
                         user_activity["timestamps"] = {
-                            "start": int(self.bot.vars.status.start.timestamp() * 1000)
+                            "start": int(manual["start"].timestamp() * 1000)
                         }
                 else:
                     bot_activity = discord.Game(name=game)
@@ -243,34 +271,13 @@ class StatusCog(commands.Cog):
                         "name": game,
                         "assets": {"large_image": large_image},
                     }
-        elif self.bot.vars.status.text is not None:
-            bot_activity = discord.CustomActivity(name=self.bot.vars.status.text)
+        elif manual["text"] is not None:
+            bot_activity = discord.CustomActivity(name=manual["text"])
         else:
             bot_activity = None
         return bot_activity, user_activity
 
-    @set_status.before_loop
-    async def before_status(self):
-        """Wait for the bot connection before starting the status loop."""
-        # Essential: Wait until bot is connected
-        await self.bot.wait_until_ready()
-
 
 async def setup(bot):
-    """Replace the core status writer while CV owns automatic presence."""
-    previous = await bot.remove_cog("StatusCog")
-    try:
-        await bot.add_cog(StatusCog(bot))
-    except Exception:
-        if previous is not None:
-            await bot.add_cog(previous)
-        raise
-    bot._cycv_previous_status = previous
-
-
-async def teardown(bot):
-    """Restore the core status writer if the plugin is unloaded while running."""
-    previous = getattr(bot, "_cycv_previous_status", None)
-    bot._cycv_previous_status = None
-    if previous is not None and getattr(bot, "_cleanup_task", None) is None:
-        await bot.add_cog(previous)
+    """Register the CV status producer."""
+    await bot.add_cog(CVStatusCog(bot))

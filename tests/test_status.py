@@ -6,11 +6,13 @@ from unittest.mock import AsyncMock
 
 import discord
 import pytest
+from cynthia.utils.config import Config
 from cynthia.utils.drive import Drive
 from cynthia.utils.namespace import Namespace
+from cynthia.utils.status import StatusAuthority
 
 from cycv.encounters import encounter_log_name
-from cycv.status import StatusCog, game_image_asset, setup, teardown
+from cycv.status import CVStatusCog, game_image_asset, setup
 
 
 def make_vars(text=None, start=None):
@@ -48,8 +50,11 @@ def make_status_cog(
         drive=Drive(tmp_path),
         change_presence=AsyncMock(),
         messenger=SimpleNamespace(msg_owner=AsyncMock()),
+        config=Config({}),
+        status_authority=StatusAuthority(),
     )
-    return StatusCog(bot), log_name
+    bot.status_authority.set_manual(bot.vars.status.text, bot.vars.status.start)
+    return CVStatusCog(bot), log_name
 
 
 def test_unloading_status_waits_for_background_readers_to_stop(tmp_path):
@@ -70,36 +75,16 @@ def test_unloading_status_waits_for_background_readers_to_stop(tmp_path):
         await cog.cog_unload()
         assert stopped.is_set()
         assert not cog.update_status.is_running()
-        assert not cog.set_status.is_running()
 
     asyncio.run(run())
 
 
-def test_cv_status_replaces_and_restores_core_status():
+def test_cv_status_registers_without_replacing_core_status():
     async def run():
-        previous = object()
-        bot = SimpleNamespace(
-            remove_cog=AsyncMock(return_value=previous), add_cog=AsyncMock()
-        )
+        bot = SimpleNamespace(remove_cog=AsyncMock(), add_cog=AsyncMock())
         await setup(bot)
-        bot.remove_cog.assert_awaited_once_with("StatusCog")
-        assert isinstance(bot.add_cog.await_args.args[0], StatusCog)
-        await teardown(bot)
-        assert bot.add_cog.await_args.args == (previous,)
-
-    asyncio.run(run())
-
-
-def test_cv_status_setup_failure_restores_core_status():
-    async def run():
-        previous = object()
-        bot = SimpleNamespace(
-            remove_cog=AsyncMock(return_value=previous),
-            add_cog=AsyncMock(side_effect=[RuntimeError("failed"), None]),
-        )
-        with pytest.raises(RuntimeError, match="failed"):
-            await setup(bot)
-        assert bot.add_cog.await_args.args == (previous,)
+        bot.remove_cog.assert_not_awaited()
+        assert isinstance(bot.add_cog.await_args.args[0], CVStatusCog)
 
     asyncio.run(run())
 
@@ -132,6 +117,10 @@ def test_status_with_disabled_drive_keeps_hunt_status_without_file_io(tmp_path):
         "hunt": "Uxie",
         "self_encounter": False,
     }
+    snapshot = asyncio.run(cog.bot.status_authority.snapshot())
+    assert snapshot["game"] == "Pokemon Brilliant Diamond"
+    assert snapshot["hunt"] == "Uxie"
+    assert snapshot["status_details"] == "Hunting shiny Uxie"
 
 
 def test_activity_stats_carry_status_text_and_self_encounter(tmp_path):
@@ -141,24 +130,48 @@ def test_activity_stats_carry_status_text_and_self_encounter(tmp_path):
     cog.bot.started_at_ms = 123
     assert cog.get_activity_stats() == {"bot_started": 123, "status": "Breeding Eevees"}
 
+
+def test_hunt_durations_include_pauses_only_in_total(tmp_path, monkeypatch):
+    cog, _ = make_status_cog(tmp_path, hunt="Uxie")
+    cog.get_status = AsyncMock(return_value=(None, None))
+    cog.get_activity_stats = lambda: {
+        "hunt_started": 1000,
+        "hunt_stopped_at": 6000,
+        "hunt_correction_ms": 1000,
+    }
+    monkeypatch.setattr("cycv.status.time.time", lambda: 10.0)
+    asyncio.run(cog.update_status.coro(cog))
+    snapshot = asyncio.run(cog.bot.status_authority.snapshot())
+    assert snapshot["hunt_total_ms"] == 9000
+    assert snapshot["hunt_active_ms"] == 4000
+
     cog, _ = make_status_cog(tmp_path, hunt="mew", self_encounter=True)
     cog.bot.drive = Drive(None)
     cog.bot.started_at_ms = 123
     assert cog.get_activity_stats()["self_encounter"] is True
 
 
-def test_status_cycle_clears_when_activity_becomes_none(tmp_path):
+def test_cv_status_clears_when_activity_becomes_none(tmp_path):
     cog, _ = make_status_cog(tmp_path, hunt="Uxie")
     cog.bot.started_at_ms = 123
     asyncio.run(cog.update_status.coro(cog))
-    assert cog.status_cycle is not None
+    assert asyncio.run(cog.bot.status_authority.activities())
 
     cog.bot.dman.running_daemons["CVDaemon"].ns = None
     asyncio.run(cog.update_status.coro(cog))
-    asyncio.run(cog.set_status.coro(cog))
+    assert asyncio.run(cog.bot.status_authority.activities()) == []
+    cog.bot.change_presence.assert_not_awaited()
 
-    assert cog.status_cycle is None
-    cog.bot.change_presence.assert_awaited_once_with(activity=None)
+
+def test_cv_status_updates_can_be_disabled(tmp_path):
+    cog, _ = make_status_cog(tmp_path, hunt="Uxie")
+    cog.bot.started_at_ms = 123
+    asyncio.run(cog.update_status.coro(cog))
+    assert asyncio.run(cog.bot.status_authority.snapshot())
+    cog.bot.config.set("cycv.allow_cv_update_status", False)
+    asyncio.run(cog.update_status.coro(cog))
+    assert asyncio.run(cog.bot.status_authority.snapshot()) == {}
+    assert asyncio.run(cog.bot.status_authority.activities()) == []
 
 
 def test_status_self_encounter_uses_reset_count(tmp_path):
