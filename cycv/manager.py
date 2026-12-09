@@ -1,6 +1,8 @@
 """CV-owned capture health reporting for the independent Rowan supervisor."""
 
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from cycapture.streamcfg import shows_no_signal
@@ -12,6 +14,95 @@ class CVPolicy:
     def __init__(self, manager, name):
         self.manager = manager
         self.name = name
+
+    def initialize(self):
+        self.manager.uns.cv_resource_gate = self.manager.manager.Lock()
+        self.manager.uns.cv_resource_managed = True
+        self.manager.uns.cv_resource_state = "running"
+        self.manager.uns.cv_resume_requested = False
+
+    @asynccontextmanager
+    async def gate(self):
+        lock = self.manager.uns.cv_resource_gate
+        async with asyncio.timeout(60):
+            while not lock.acquire(False):
+                await asyncio.sleep(0.05)
+        try:
+            yield
+        finally:
+            lock.release()
+
+    async def pause(self):
+        async with self.gate():
+            manager = self.manager
+            daemon = manager.running_daemons.get(self.name)
+            if daemon is None:
+                if self.name in manager._intentional_stops:
+                    manager.uns.cv_resource_state = "paused"
+                    return
+                raise RuntimeError("CV is unavailable; its state is unknown.")
+            if "NXBTDaemon" in manager.running_daemons:
+                status = await manager.request("NXBTDaemon", "status", timeout=5)
+                if (
+                    type(status.get("looping")) is not bool
+                    or type(status.get("paused")) is not bool
+                    or type(status.get("playing")) is not bool
+                ):
+                    raise RuntimeError("Controller hunt state is unavailable.")
+                if status["looping"] and (not status["paused"] or status["playing"]):
+                    raise RuntimeError("Stop the active automated hunt first.")
+            manager.pending_state[self.name] = daemon.snapshot_state()
+            manager.uns.cv_resource_state = "stopping"
+            try:
+                await manager.stop_daemons(daemons=[self.name])
+                if self.name in manager.running_daemons:
+                    raise RuntimeError("CV process did not stop.")
+            except BaseException:
+                manager.uns.cv_resource_state = "unknown"
+                raise
+            manager.uns.cv_resource_state = "paused"
+
+    async def resume(self):
+        async with self.gate():
+            manager = self.manager
+            if getattr(manager, "_shutting_down", False):
+                raise RuntimeError("Cynthia is shutting down.")
+            daemon = manager.running_daemons.get(self.name)
+            if daemon is not None and daemon.process.is_alive():
+                try:
+                    ready = await manager.request(self.name, "hunt_ready", timeout=2)
+                    if ready.get("ready") is True:
+                        manager.uns.cv_resource_state = "running"
+                        return
+                except Exception:
+                    pass
+            manager.uns.cv_resource_state = "starting"
+            try:
+                if "LibrarianDaemon" in manager.running_daemons:
+                    prepared = await manager.request(
+                        "LibrarianDaemon", "prepare_gpu_workload", timeout=15
+                    )
+                    if prepared != {"prepared": True}:
+                        raise RuntimeError(
+                            "GPU resource preparation was not confirmed."
+                        )
+                if daemon is None:
+                    manager.run_daemons(daemons=[self.name])
+                async with asyncio.timeout(120):
+                    while True:
+                        try:
+                            ready = await manager.request(
+                                self.name, "hunt_ready", timeout=2
+                            )
+                            if ready.get("ready") is True:
+                                break
+                        except Exception as error:
+                            logger.debug("Waiting for CV readiness: %s", error)
+                        await asyncio.sleep(0.25)
+            except BaseException:
+                manager.uns.cv_resource_state = "failed"
+                raise
+            manager.uns.cv_resource_state = "running"
 
     def health(self, failures):
         manager = self.manager

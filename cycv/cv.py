@@ -409,7 +409,7 @@ class CVDaemon(Daemon):
     IPC_SERVICE = True
     WORKER_IPC = True
     CONFIG_SECTION = "cv"
-    OPTIONAL_PEERS = ("NXBTDaemon",)
+    OPTIONAL_PEERS = ("NXBTDaemon", "LibrarianDaemon")
     AUTO_RESTART = True
     MONITOR_HEARTBEAT = True
     MANAGER_POLICY = CVPolicy
@@ -765,6 +765,7 @@ class CVDaemon(Daemon):
             "quick_settings_watch": self.quick_settings_watch,
             "quick_settings_recovered": self.quick_settings_recovered,
             "status": self.status,
+            "hunt_ready": self.hunt_ready,
         }
 
     async def set_hunt(self, hunt):
@@ -852,6 +853,13 @@ class CVDaemon(Daemon):
     async def status(self):
         with self._cv_lock:
             return {key: self._cv_state[key] for key in ("session", "frame")}
+
+    async def hunt_ready(self):
+        worker = await self.worker_ready()
+        with self._cv_lock:
+            frame = self._cv_state["frame"]
+            age = time.monotonic() - self._cv_state["at"]
+        return {"ready": bool(worker["ready"] and frame > 0 and 0 <= age <= 5)}
 
     async def _wait_frame(self, wait, scene_id=None, quick=False):
         if (

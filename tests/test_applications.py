@@ -28,7 +28,7 @@ def test_set_hunt_works_with_optional_controller(with_controller):
         call("CVDaemon", "set_self_encounter", self_encounter=True),
     ]
     if with_controller:
-        expected.append(call("NXBTDaemon", "set_loop", loop=True))
+        expected.append(call("NXBTDaemon", "set_loop", loop=True, timeout=150))
     assert item.client.dman.request.await_args_list == expected
     assert item.client.args.hunt == "Mew"
 

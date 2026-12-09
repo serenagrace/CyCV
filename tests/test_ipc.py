@@ -78,6 +78,7 @@ def test_real_cv_child_control_freshness_and_restart(tmp_path, monkeypatch):
             async def run():
                 client = Client(dman.endpoints, backoff=0)
                 assert (await ready(client, "CVDaemon"))["ready"]
+                assert not (await client.request("CVDaemon", "hunt_ready"))["ready"]
                 with pytest.raises(DaemonOperationError, match="No CV preview"):
                     await client.request("CVDaemon", "preview")
                 with pytest.raises(DaemonOperationError, match="No fresh CV frame"):
@@ -103,6 +104,7 @@ def test_real_cv_child_control_freshness_and_restart(tmp_path, monkeypatch):
                 await frame(1)
                 matched = await request
                 assert matched["matched"]
+                assert (await client.request("CVDaemon", "hunt_ready"))["ready"]
                 async with asyncio.timeout(2):
                     while True:
                         try:

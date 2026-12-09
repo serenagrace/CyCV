@@ -52,6 +52,9 @@ async def set_hunt(
 ):
     """Set the active hunt and configure encounter logging and looping."""
     await interaction.response.defer()
+    policy = getattr(interaction.client.dman, "manager_policies", {}).get("CVDaemon")
+    if hunt and policy is not None:
+        await policy.resume()
     await interaction.client.dman.request("CVDaemon", "set_hunt", hunt=hunt)
     interaction.client.args.hunt = hunt
     if hunt:
@@ -59,7 +62,9 @@ async def set_hunt(
             "CVDaemon", "set_self_encounter", self_encounter=self_encounter
         )
         if "NXBTDaemon" in interaction.client.dman.running_daemons:
-            await interaction.client.dman.request("NXBTDaemon", "set_loop", loop=True)
+            await interaction.client.dman.request(
+                "NXBTDaemon", "set_loop", loop=True, timeout=150
+            )
     await interaction.followup.send(
         f"Hunt set to '{hunt}'. Logging to `{encounter_log_name(hunt)}`."
     )
@@ -74,6 +79,28 @@ async def clear_hunt(interaction: discord.Interaction):
     await interaction.client.dman.request("CVDaemon", "set_hunt", hunt=None)
     interaction.client.args.hunt = None
     await interaction.followup.send("Hunt cleared.")
+
+
+@app_commands.command(name="cv_process", description="Pause or resume computer vision.")
+@app_commands.default_permissions(administrator=True)
+@is_owner()
+async def cv_process(interaction: discord.Interaction, enabled: bool):
+    await interaction.response.defer(thinking=True, ephemeral=True)
+    policy = interaction.client.dman.manager_policies.get("CVDaemon")
+    if policy is None:
+        await interaction.followup.send(
+            embed=error_embed("Computer vision is unavailable."), ephemeral=True
+        )
+        return
+    try:
+        await (policy.resume() if enabled else policy.pause())
+    except Exception as error:
+        await interaction.followup.send(embed=error_embed(str(error)), ephemeral=True)
+        return
+    await interaction.followup.send(
+        "Computer vision is running." if enabled else "Computer vision is paused.",
+        ephemeral=True,
+    )
 
 
 class CVApplications:
@@ -94,7 +121,7 @@ class CVApplications:
         self.bot._cycv_notice_handler = handler
 
     def apps(self):
-        return (set_hunt, clear_hunt, show)
+        return (set_hunt, clear_hunt, show, cv_process)
 
 
 __application__ = CVApplications

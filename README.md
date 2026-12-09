@@ -7,7 +7,7 @@ Computer vision, SSIM scene matching, and encounter tracking for Cynthia.
 CyCapture is required; CyAPI is optional and enables the SSIM API and OBS pane.
 Overlay templates are included without requiring CyStream. The plugin also
 supplies `/show`, `/set_hunt`, `/clear_hunt`, `/pokemon`,
-`/ev`, and automatic CV-related status. The lookup commands use
+`/ev`, `/cv_process`, and automatic CV-related status. The lookup commands use
 `pokemonDB_dataset.csv` on the drive. Manual `/set_status` remains in Cynthia.
 
 ## Installation
@@ -49,6 +49,13 @@ Set `cycv.api_enabled` or `cycv.overlay_enabled` to false to disable the SSIM
 API or its pane independently. Both default to true. Set
 `cycv.allow_cv_update_status` to false to prevent CV status submissions without
 disabling detection.
+
+Owners can use `/cv_process` to stop the CV process and release its resources,
+or start it again. An active or still-playing automated hunt prevents stopping
+CV. Starting a hunt automatically resumes CV and waits for a fresh processed
+frame. This pause does not persist across Cynthia restarts. The corresponding
+CyNX and CyLibrarian changes must be installed together; older controller
+versions cannot safely coordinate a CV pause.
 
 ## Development
 
