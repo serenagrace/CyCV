@@ -1,6 +1,54 @@
 import numpy
 import pytest
 
+BDSP_SCENES = (
+    ("bdsp_tbox", "bdsp_tbox_scene"),
+    ("bdsp_run", "bdsp_run_scene"),
+    ("route_202", "route_202_scene"),
+    ("roamer", "bdsp_roamer_scene"),
+    ("bdsp_bag", "bdsp_bag_scene"),
+)
+
+
+def test_game_gate_holds_unknown_blips_but_not_confirmed_changes():
+    from cycv.cv import GameGate
+
+    gate = GameGate()
+    assert gate.read(None, 0) is None
+    assert gate.read("Pokémon Brilliant Diamond", 1) == "Pokémon Brilliant Diamond"
+    assert gate.read("", 1.1) == "Pokémon Brilliant Diamond"
+    assert gate.read("garbled OCR", 1.5) == "Pokémon Brilliant Diamond"
+    assert gate.read(None, 2.1) is None
+    assert gate.read("Pokémon Sword", 2.2) == "Pokémon Sword"
+
+
+@pytest.mark.parametrize("game", [None, "Pokémon FireRed Version", "Pokémon Sword"])
+def test_bdsp_comparisons_never_run_in_other_or_unknown_games(monkeypatch, game):
+    from cycv.cv import CV, _score_scenes
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("BDSP SSIM ran outside BDSP")
+
+    for _, attribute in BDSP_SCENES:
+        monkeypatch.setattr(getattr(CV, attribute), "ssim_match", forbidden)
+    scores, _ = _score_scenes(
+        numpy.zeros((1080, 1920, 3), dtype=numpy.uint8), 0, game=game
+    )
+    assert all(name not in scores for name, _ in BDSP_SCENES)
+    assert "home" in scores and "boot" in scores
+
+
+@pytest.mark.parametrize("game", ["Pokémon Brilliant Diamond", "Pokémon Shining Pearl"])
+@pytest.mark.parametrize("name,attribute", BDSP_SCENES)
+def test_bdsp_scenes_still_match_in_both_bdsp_games(game, name, attribute):
+    from cycv.cv import CV, _score_scenes
+
+    scene = getattr(CV, attribute)
+    frame = numpy.zeros((1080, 1920, 3), dtype=numpy.uint8)
+    frame[scene.y : scene.y + scene.h, scene.x : scene.x + scene.w] = scene.buffer
+    scores, _ = _score_scenes(frame, 0, game=game)
+    assert scores[name] > 0.98
+
 
 @pytest.mark.parametrize("name", ["change_grip_order", "afk_change_grip_order"])
 def test_change_grip_order_is_scored_without_matching_other_screens(monkeypatch, name):

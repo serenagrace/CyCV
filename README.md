@@ -57,6 +57,46 @@ frame. This pause does not persist across Cynthia restarts. The corresponding
 CyNX and CyLibrarian changes must be installed together; older controller
 versions cannot safely coordinate a CV pause.
 
+## FireRed/LeafGreen sparkle detection
+
+Sparkle detection runs only when the selected game is FireRed or LeafGreen,
+a hunt target is set, and fresh controller status confirms a connected,
+unpaused automated hunt. Controller status is refreshed every 0.25 seconds.
+Unknown game titles retain the last verified title for at most one second.
+Missing or stale status cannot arm a new encounter.
+
+Once the blank box arms an encounter, unknown game/status results and brief
+scene-classification blips do not discard its evidence. The validated FRLG game
+and hunt remain latched until text begins or the bounded window ends. Confirmed
+controller pause, stop or disconnect, a recognized game change, or clearing or
+changing the hunt still cancels immediately.
+
+The blank battle box arms a bounded enemy-area search. Newly visible bright
+five-point stars must appear at distinct positions across multiple frames.
+Persistent sprite colors do not count. The first text pixels end the search;
+a visible enemy HP panel prevents mid-battle rearming, and blank popups shorter
+than 0.5 seconds are discarded. Shiny results use
+the existing controller stop and owner alert path. Cry duration, species name
+and body palette are not shiny criteria.
+
+Confirmed game/hunt changes, interrupted capture, lost battle boxes and a ten-second
+window limit cancel pending evidence. A battle already showing text or an
+enemy HP panel cannot arm a new search. Detection uses the supplied 1080p GBA
+viewport (1560 by 1040 pixels, starting at x=180, y=5). Other layouts and games
+are not calibrated. BDSP text-box, run, bag, route and roamer comparisons run
+only for a recognized Brilliant Diamond or Shining Pearl title, with the same
+one-second unknown-title grace. Confirmed other games disable them immediately.
+Their detection behavior within BDSP is unchanged. Console
+HOME, boot, grip-order and no-signal checks remain available across games.
+
+Regression excerpts cover shiny
+[Deoxys](https://www.youtube.com/watch?v=Sq6T-2C-Se8),
+[Lugia](https://www.youtube.com/watch?v=oH8imzi9008) and
+[Mewtwo](https://www.youtube.com/watch?v=NuMPfux0Er0), plus a complete normal
+live capture. Partial normal video excerpts are negative evidence, not proof
+of a fully observed encounter. This is a species-independent detector with a
+small calibration sample, not a guarantee for every FRLG encounter.
+
 ## Development
 
 Install the Python 3.11 development dependencies, then run

@@ -58,7 +58,7 @@ def test_real_cv_child_control_freshness_and_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cv,
         "_score_scenes",
-        lambda frame, stamp, check_quick_settings=False: (
+        lambda frame, stamp, check_quick_settings=False, game=None: (
             {"home": 1.0 if frame[0, 0, 0] else 0.1},
             bool(frame[0, 0, 0]) if check_quick_settings else None,
         ),
@@ -153,6 +153,7 @@ def test_real_cv_child_control_freshness_and_restart(tmp_path, monkeypatch):
                             break
                         await asyncio.sleep(0.02)
                 assert status["frame"] == 0
+                assert daemon.ns.hunt == "Mew"
                 with pytest.raises(DaemonOperationError, match="No CV preview"):
                     await client.request("CVDaemon", "preview")
                 request = asyncio.create_task(

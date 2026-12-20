@@ -31,6 +31,7 @@ from rapidfuzz import fuzz, process
 from skimage.metrics import structural_similarity as ssim
 
 from cycv.encounters import encounter_log_name
+from cycv.frlg import FRLG_TITLES, SparkleEncounter, game_frame
 
 from .manager import CVPolicy
 
@@ -171,6 +172,20 @@ def canonical_game_title(game):
     return title
 
 
+class GameGate:
+    """Hold the last verified title through short unknown OCR results."""
+
+    def __init__(self):
+        self.game = None
+        self.at = 0.0
+
+    def read(self, text, now):
+        game = canonical_game_title(text or "")
+        if game in GAME_TITLES.values():
+            self.game, self.at = game, now
+        return self.game if now - self.at <= 1 else None
+
+
 class HomeGameTitle:
     """Keep scrolling text stable while allowing a new selection to settle."""
 
@@ -238,7 +253,7 @@ def fast_ssim(ref, ref_stats, image):
     return float(score[pad:-pad, pad:-pad].mean())
 
 
-def _score_scenes(frame, uns_time, *, check_quick_settings=False):
+def _score_scenes(frame, uns_time, *, check_quick_settings=False, game=None):
     """Compare the frame with reference scenes, optionally checking the HOME menu."""
     scores = {}
     quick_settings_open = None
@@ -275,21 +290,25 @@ def _score_scenes(frame, uns_time, *, check_quick_settings=False):
     scores["elgato_no_signal"] = CV.elgato_no_signal_scene.ssim_match(
         small, SCENE_SCALE, frame, uns_time
     )
-    scores["bdsp_tbox"] = CV.bdsp_tbox_scene.ssim_match(
-        small, SCENE_SCALE, frame, uns_time
-    )
-    scores["bdsp_run"] = CV.bdsp_run_scene.ssim_match(
-        small, SCENE_SCALE, frame, uns_time
-    )
-    scores["route_202"] = CV.route_202_scene.ssim_match(
-        small, SCENE_SCALE, frame, uns_time
-    )
-    scores["roamer"] = CV.bdsp_roamer_scene.ssim_match(
-        small, SCENE_SCALE, frame, uns_time
-    )
-    scores["bdsp_bag"] = CV.bdsp_bag_scene.ssim_match(
-        small, SCENE_SCALE, frame, uns_time
-    )
+    if canonical_game_title(game or "") in (
+        "Pokémon Brilliant Diamond",
+        "Pokémon Shining Pearl",
+    ):
+        scores["bdsp_tbox"] = CV.bdsp_tbox_scene.ssim_match(
+            small, SCENE_SCALE, frame, uns_time
+        )
+        scores["bdsp_run"] = CV.bdsp_run_scene.ssim_match(
+            small, SCENE_SCALE, frame, uns_time
+        )
+        scores["route_202"] = CV.route_202_scene.ssim_match(
+            small, SCENE_SCALE, frame, uns_time
+        )
+        scores["roamer"] = CV.bdsp_roamer_scene.ssim_match(
+            small, SCENE_SCALE, frame, uns_time
+        )
+        scores["bdsp_bag"] = CV.bdsp_bag_scene.ssim_match(
+            small, SCENE_SCALE, frame, uns_time
+        )
 
     return scores, quick_settings_open
 
@@ -405,7 +424,14 @@ class Scene:
 class CVDaemon(Daemon):
     """Analyze captured frames and publish game and encounter state."""
 
-    PERSISTED_STATE = ("encounter_log", "self_encounter", "game", "home", "playing")
+    PERSISTED_STATE = (
+        "encounter_log",
+        "self_encounter",
+        "game",
+        "home",
+        "playing",
+        "hunt",
+    )
     IPC_SERVICE = True
     WORKER_IPC = True
     CONFIG_SECTION = "cv"
@@ -452,9 +478,8 @@ class CVDaemon(Daemon):
             async def main_task():
                 """Classify scenes, detect encounters, and publish each frame."""
 
-                def encounter_timer(uns_time, timer, game):
-                    """Log elapsed encounter time and flag long encounters."""
-                    encounter_time = (uns_time - timer) / 1_000_000
+                def publish_encounter(encounter_time, game, active):
+                    """Log a completed encounter and queue its controller stop signal."""
                     with drive.open(ns.encounter_log, "a") as f:
                         f.write(f"{datetime.now()},{game},{encounter_time:0f}\n")
                     logging.getLogger(f"{__name__}.encounters").debug(
@@ -463,10 +488,16 @@ class CVDaemon(Daemon):
                     uns.last_encounter_time = time.time()
                     uns.encounter_count = getattr(uns, "encounter_count", 0) + 1
 
-                    if encounter_time > 2000:
-                        return True
-
-                    return False
+                    if len(events) == events.maxlen:
+                        logger.error("Encounter event queue is full; event lost.")
+                    else:
+                        events.append(
+                            {
+                                "id": uuid.uuid4().hex,
+                                "active": active,
+                                "created": time.monotonic(),
+                            }
+                        )
 
                 timer = -1
                 timing_encounter = False
@@ -475,6 +506,13 @@ class CVDaemon(Daemon):
                 last_preview = 0.0
                 last_cv_ns = 0
                 home_title = HomeGameTitle()
+                game_gate = GameGate()
+                frlg = SparkleEncounter(
+                    CV.frlg_battle_box_scene,
+                    CV.frlg_battle_text_empty_scene,
+                    CV.frlg_enemy_panel_scene,
+                )
+                hunt_state = {"active": False, "at": 0.0}
                 events = self._events
                 notices = self._notices
 
@@ -545,20 +583,55 @@ class CVDaemon(Daemon):
                 delivery = asyncio.create_task(deliver_events())
                 notice_delivery = asyncio.create_task(deliver_notices())
 
+                async def watch_hunt():
+                    """Refresh controller hunt state without IPC on every video frame."""
+                    while ns.run:
+                        if ns.hunt and (
+                            game_gate.read(ns.game, time.monotonic()) in FRLG_TITLES
+                            or frlg.started_ns is not None
+                            and not frlg.completed
+                        ):
+                            try:
+                                state = await self.context.request(
+                                    "NXBTDaemon", "status", timeout=0.5
+                                )
+                                hunt_state.update(
+                                    active=(
+                                        (
+                                            state["worker_running"]
+                                            and state["connected"]
+                                            and state["looping"]
+                                            and not state["paused"]
+                                        )
+                                        if (
+                                            state.get("restarting") is False
+                                            and all(
+                                                type(state.get(key)) is bool
+                                                for key in (
+                                                    "worker_running",
+                                                    "connected",
+                                                    "looping",
+                                                    "paused",
+                                                )
+                                            )
+                                        )
+                                        else None
+                                    ),
+                                    at=time.monotonic(),
+                                )
+                            except Exception:
+                                hunt_state["active"] = None
+                        else:
+                            hunt_state["active"] = False
+                        await asyncio.sleep(0.25)
+
+                hunt_watch = asyncio.create_task(watch_hunt())
+
                 def finish_encounter(uns_time):
                     """Complete a pending encounter and publish its shiny-stop signal."""
                     nonlocal timing_encounter
-                    active = encounter_timer(uns_time, timer, ns.game)
-                    if len(events) == events.maxlen:
-                        logger.error("Encounter event queue is full; event lost.")
-                    else:
-                        events.append(
-                            {
-                                "id": uuid.uuid4().hex,
-                                "active": active,
-                                "created": time.monotonic(),
-                            }
-                        )
+                    elapsed = (uns_time - timer) / 1_000_000
+                    publish_encounter(elapsed, ns.game, elapsed > 2000)
                     timing_encounter = False
 
                 def update_scene(scene, frame, uns_time, embed):
@@ -618,6 +691,7 @@ class CVDaemon(Daemon):
                         frame,
                         uns_time,
                         check_quick_settings=watching,
+                        game=game_gate.read(ns.game, time.monotonic()),
                     )
                     with self._cv_lock:
                         self._cv_state.update(
@@ -644,6 +718,48 @@ class CVDaemon(Daemon):
                     else:
                         ns.home = False
                         ns.playing = True
+                    game = game_gate.read(ns.game, time.monotonic())
+                    armed = frlg.started_ns is not None and not frlg.completed
+                    active = (
+                        hunt_state["active"]
+                        if time.monotonic() - hunt_state["at"] <= 1
+                        else None
+                    )
+                    if getattr(uns, "nxbt_daemon_stop", False):
+                        active = False
+                    if not armed and (ns.home or not ns.playing):
+                        active = False
+                    enabled = bool(
+                        ns.hunt
+                        and (
+                            armed
+                            and active is not False
+                            and (game in FRLG_TITLES or not game)
+                            or game in FRLG_TITLES
+                            and active is True
+                        )
+                    )
+                    result = frlg.update(
+                        game_frame(frame) if enabled else None,
+                        uns_time,
+                        game=game,
+                        hunt=ns.hunt,
+                        active=active,
+                    )
+                    if frlg.scores:
+                        scores.update(frlg.scores)
+                        uns.ssim_scores = sorted(
+                            scores.items(), key=lambda item: item[1], reverse=True
+                        )[:5]
+                        embed.add_field(
+                            name="FRLG:",
+                            value="\n".join(
+                                f"{name}: {score}"
+                                for name, score in frlg.scores.items()
+                            ),
+                        )
+                    if result is not None:
+                        publish_encounter(result.elapsed_ms, frlg.key[0], result.shiny)
                     embed.set_footer(
                         text=f"Scene: {(time.perf_counter() - perf_time)*1000:.0f}ms"
                     )
@@ -698,7 +814,10 @@ class CVDaemon(Daemon):
                         logger.exception("CV frame processing failed; skipping frame.")
                 delivery.cancel()
                 notice_delivery.cancel()
-                await asyncio.gather(delivery, notice_delivery, return_exceptions=True)
+                hunt_watch.cancel()
+                await asyncio.gather(
+                    delivery, notice_delivery, hunt_watch, return_exceptions=True
+                )
 
             asyncio.run(main_task())
 
@@ -710,6 +829,7 @@ class CVDaemon(Daemon):
         self.ns.game = None
         self.ns.playing = False
         self.ns.self_encounter = False
+        self.ns.hunt = dman.context.args.hunt
         self.ns.encounter_log = encounter_log_name(dman.context.args.hunt)
         self.uns.encounter_log = self.ns.encounter_log
         self.loop = loop
@@ -772,6 +892,7 @@ class CVDaemon(Daemon):
         """Update the encounter log path for the active hunt."""
         if hunt is not None and not isinstance(hunt, str):
             raise ValueError("Hunt must be text or null.")
+        self.ns.hunt = hunt
         self.ns.encounter_log = encounter_log_name(hunt)
         self.uns.encounter_log = self.ns.encounter_log
         return {"encounter_log": self.ns.encounter_log}
@@ -1058,4 +1179,25 @@ class CV:
         cv2.imread(str(SCENES_DIR / "bdsp_bag.png")),
         w=204,
         h=89,
+    )
+    frlg_battle_box_scene = Scene(
+        cv2.imread(str(SCENES_DIR / "frlg_battle_box.png")),
+        x=2,
+        y=138,
+        w=236,
+        h=20,
+    )
+    frlg_battle_text_empty_scene = Scene(
+        cv2.imread(str(SCENES_DIR / "frlg_battle_text_empty.png")),
+        x=8,
+        y=122,
+        w=132,
+        h=16,
+    )
+    frlg_enemy_panel_scene = Scene(
+        cv2.imread(str(SCENES_DIR / "frlg_enemy_panel.png")),
+        x=14,
+        y=32,
+        w=12,
+        h=11,
     )
