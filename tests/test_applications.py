@@ -5,7 +5,12 @@ from unittest.mock import AsyncMock, call
 import pytest
 from host_support import cynthia_host, cynthia_ipc
 
-from cycv.applications import clear_hunt, set_hunt
+from cycv.applications import CVApplications, clear_hunt, set_hunt
+
+
+def test_legacy_cv_process_command_is_not_registered():
+    commands = CVApplications(None).apps()
+    assert {command.name for command in commands} == {"hunt", "show"}
 
 
 def interaction(controllers=()):

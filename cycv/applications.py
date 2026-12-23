@@ -14,6 +14,11 @@ from cycv.notices import deliver
 from cycv.preview import preview_file
 
 logger = logging.getLogger(__name__)
+hunt_group = app_commands.Group(
+    name="hunt",
+    description="Manage the active hunt.",
+    default_permissions=discord.Permissions(administrator=True),
+)
 
 
 @app_commands.command()
@@ -44,8 +49,7 @@ async def show(interaction: discord.Interaction):
             png.close()
 
 
-@app_commands.command()
-@app_commands.default_permissions(administrator=True)
+@hunt_group.command(name="set")
 @is_owner()
 async def set_hunt(
     interaction: discord.Interaction, hunt: str, self_encounter: bool = False
@@ -70,8 +74,7 @@ async def set_hunt(
     )
 
 
-@app_commands.command()
-@app_commands.default_permissions(administrator=True)
+@hunt_group.command(name="clear")
 @is_owner()
 async def clear_hunt(interaction: discord.Interaction):
     """Clear the active hunt from the bot and computer-vision daemon."""
@@ -79,28 +82,6 @@ async def clear_hunt(interaction: discord.Interaction):
     await interaction.client.dman.request("CVDaemon", "set_hunt", hunt=None)
     interaction.client.args.hunt = None
     await interaction.followup.send("Hunt cleared.")
-
-
-@app_commands.command(name="cv_process", description="Pause or resume computer vision.")
-@app_commands.default_permissions(administrator=True)
-@is_owner()
-async def cv_process(interaction: discord.Interaction, enabled: bool):
-    await interaction.response.defer(thinking=True, ephemeral=True)
-    policy = interaction.client.dman.manager_policies.get("CVDaemon")
-    if policy is None:
-        await interaction.followup.send(
-            embed=error_embed("Computer vision is unavailable."), ephemeral=True
-        )
-        return
-    try:
-        await (policy.resume() if enabled else policy.pause())
-    except Exception as error:
-        await interaction.followup.send(embed=error_embed(str(error)), ephemeral=True)
-        return
-    await interaction.followup.send(
-        "Computer vision is running." if enabled else "Computer vision is paused.",
-        ephemeral=True,
-    )
 
 
 class CVApplications:
@@ -121,7 +102,7 @@ class CVApplications:
         self.bot._cycv_notice_handler = handler
 
     def apps(self):
-        return (set_hunt, clear_hunt, show, cv_process)
+        return (hunt_group, show)
 
 
 __application__ = CVApplications

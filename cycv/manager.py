@@ -11,6 +11,9 @@ logger = logging.getLogger(__name__)
 
 
 class CVPolicy:
+    PROCESS_TARGET = "cv"
+    PROCESS_REQUIRES = ("capture",)
+
     def __init__(self, manager, name):
         self.manager = manager
         self.name = name
@@ -18,7 +21,10 @@ class CVPolicy:
     def initialize(self):
         self.manager.uns.cv_resource_gate = self.manager.manager.Lock()
         self.manager.uns.cv_resource_managed = True
-        self.manager.uns.cv_resource_state = "running"
+        state = getattr(self.manager, "process_state", None)
+        self.manager.uns.cv_resource_state = (
+            "paused" if state is not None and "cv" in state.stopped else "running"
+        )
         self.manager.uns.cv_resume_requested = False
 
     @asynccontextmanager
@@ -41,32 +47,73 @@ class CVPolicy:
                     manager.uns.cv_resource_state = "paused"
                     return
                 raise RuntimeError("CV is unavailable; its state is unknown.")
-            if "NXBTDaemon" in manager.running_daemons:
-                status = await manager.request("NXBTDaemon", "status", timeout=5)
-                if (
-                    type(status.get("looping")) is not bool
-                    or type(status.get("paused")) is not bool
-                    or type(status.get("playing")) is not bool
-                ):
-                    raise RuntimeError("Controller hunt state is unavailable.")
-                if status["looping"] and (not status["paused"] or status["playing"]):
-                    raise RuntimeError("Stop the active automated hunt first.")
-            manager.pending_state[self.name] = daemon.snapshot_state()
+            await self.process_can_stop()
             manager.uns.cv_resource_state = "stopping"
             try:
-                await manager.stop_daemons(daemons=[self.name])
-                if self.name in manager.running_daemons:
-                    raise RuntimeError("CV process did not stop.")
+                result = await manager.request(
+                    self.name, "suspend_workload", timeout=30
+                )
+                if result != {"suspended": True}:
+                    raise RuntimeError("CV worker suspension was not confirmed.")
+                manager.uns.cv_frame_time = 0
+                manager.uns.ssim_scores = []
+                daemon.ns.home = False
+                daemon.ns.playing = False
+                daemon.ns.game = None
             except BaseException:
                 manager.uns.cv_resource_state = "unknown"
                 raise
             manager.uns.cv_resource_state = "paused"
 
-    async def resume(self):
+    async def process_can_stop(self):
+        manager = self.manager
+        if "NXBTDaemon" in manager.running_daemons:
+            status = await manager.request("NXBTDaemon", "status", timeout=5)
+            if (
+                type(status.get("looping")) is not bool
+                or type(status.get("paused")) is not bool
+                or type(status.get("playing")) is not bool
+            ):
+                raise RuntimeError("Controller hunt state is unavailable.")
+            if status["looping"] and (not status["paused"] or status["playing"]):
+                raise RuntimeError("Stop the active automated hunt first.")
+
+    async def process_status(self):
+        daemon = self.manager.running_daemons.get(self.name)
+        if daemon is None:
+            if self.name in self.manager._intentional_stops:
+                return {"running": False}
+            raise RuntimeError("CV is unavailable; its state is unknown.")
+        if not daemon.process.is_alive():
+            raise RuntimeError("CV is unavailable; its state is unknown.")
+        result = await self.manager.request(self.name, "workload_status", timeout=5)
+        if type(result.get("running")) is not bool:
+            raise RuntimeError("CV worker state is unknown.")
+        return {"running": result["running"]}
+
+    async def process_stop(self):
+        await self.pause()
+
+    async def process_start(self):
+        await self.resume(allow_intent=True)
+
+    async def resume(self, *, allow_intent=False):
+        controller = getattr(self.manager, "process_control", None)
+        if not allow_intent and controller is not None:
+            async with controller.guarded_start(("capture",)):
+                return await self._resume(allow_intent=allow_intent)
+        return await self._resume(allow_intent=allow_intent)
+
+    async def _resume(self, *, allow_intent=False):
         async with self.gate():
             manager = self.manager
             if getattr(manager, "_shutting_down", False):
                 raise RuntimeError("Cynthia is shutting down.")
+            state = getattr(manager, "process_state", None)
+            if not allow_intent and state is not None and "cv" in state.stopped:
+                raise RuntimeError("Start cv before resuming its worker.")
+            if state is not None and "capture" in state.stopped:
+                raise RuntimeError("Start capture before resuming CV.")
             daemon = manager.running_daemons.get(self.name)
             if daemon is not None and daemon.process.is_alive():
                 try:
@@ -91,6 +138,17 @@ class CVPolicy:
                 async with asyncio.timeout(120):
                     while True:
                         try:
+                            status = await manager.request(
+                                self.name, "workload_status", timeout=2
+                            )
+                            if status.get("suspended") is True:
+                                result = await manager.request(
+                                    self.name, "resume_workload", timeout=15
+                                )
+                                if result != {"suspended": False}:
+                                    raise RuntimeError(
+                                        "CV worker resume was not confirmed."
+                                    )
                             ready = await manager.request(
                                 self.name, "hunt_ready", timeout=2
                             )
@@ -116,6 +174,7 @@ class CVPolicy:
                 or self.name in manager._intentional_stops
                 or not daemon.process.is_alive()
                 or not daemon.ns.run
+                or getattr(daemon.ns, "workload_suspended", False)
             ):
                 return result
             scores = list(getattr(manager.uns, "ssim_scores", None) or [])

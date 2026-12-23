@@ -14,13 +14,13 @@ def test_pokemon_commands_use_drive_dataset(tmp_path):
     )
     commands = PokemonDB(SimpleNamespace(drive=Drive(tmp_path))).apps()
     interaction = SimpleNamespace(response=SimpleNamespace(send_message=AsyncMock()))
-    asyncio.run(commands[0].callback(interaction, "Mr_Mime"))
+    asyncio.run(commands[0].get_command("info").callback(interaction, "Mr_Mime"))
     assert (
         interaction.response.send_message.await_args.kwargs["embed"].title == "Mr Mime"
     )
-    asyncio.run(commands[1].callback(interaction, "Mr_Mime"))
+    asyncio.run(commands[0].get_command("ev").callback(interaction, "Mr_Mime"))
     assert "2 Special Defense" in interaction.response.send_message.await_args.args[0]
-    asyncio.run(commands[0].callback(interaction, "unknown"))
+    asyncio.run(commands[0].get_command("info").callback(interaction, "unknown"))
     assert interaction.response.send_message.await_args.args[0] == "Invalid species."
 
 

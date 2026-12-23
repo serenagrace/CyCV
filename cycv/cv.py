@@ -34,6 +34,7 @@ from cycv.encounters import encounter_log_name
 from cycv.frlg import FRLG_TITLES, SparkleEncounter, game_frame
 
 from .manager import CVPolicy
+from .ocr_worker import OCRUnavailable, OCRWorker
 
 logger = get_logger(__name__, logging.INFO)
 SCENE_SCALE = 0.5  # scenes are compared on a half-size frame
@@ -82,8 +83,17 @@ def get_ocr():
     """Return the shared OCR engine, creating it on first use."""
     global ocr
     if ocr is None:
-        ocr = build_ocr()
-    return ocr
+        ocr = OCRWorker()
+    return ocr.start() if isinstance(ocr, OCRWorker) else ocr
+
+
+def _recognize_engine(engine, gray):
+    if not hasattr(engine, "predict"):
+        # PaddleOCR 2.x is still installed; `pip install -e .` upgrades it
+        result = engine.ocr(gray, cls=True)
+        return "\n".join(line[1][0] for page in result for line in page or [])
+    result = engine.predict(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
+    return "\n".join(text for page in result for text in page["rec_texts"])
 
 
 SCENES_DIR = Path(__file__).resolve().parent / "scenes"
@@ -434,6 +444,9 @@ class CVDaemon(Daemon):
     )
     IPC_SERVICE = True
     WORKER_IPC = True
+    SUSPENDABLE_WORKER = True
+    WORKLOAD_NAME = "cv"
+    WORKER_STARTUP_SECONDS = 125
     CONFIG_SECTION = "cv"
     OPTIONAL_PEERS = ("NXBTDaemon", "LibrarianDaemon")
     AUTO_RESTART = True
@@ -472,7 +485,15 @@ class CVDaemon(Daemon):
                 )
             os.nice(CV_NICE)
             cv2.setNumThreads(CV_THREADS)
-            get_ocr()  # load the models now rather than during a hunt
+            try:
+                get_ocr()
+            except Exception:
+                if not ns.run:
+                    return
+                raise
+            finally:
+                ns.heartbeat = time.time()
+                ns.worker_starting = False
             frame = numpy.zeros(FB0.shape(), dtype=numpy.uint8)
 
             async def main_task():
@@ -810,6 +831,10 @@ class CVDaemon(Daemon):
                     try:
                         embed = analyze_frame(frame, uns_time)
                         await publish_preview(embed)
+                    except OCRUnavailable:
+                        if ns.run:
+                            raise
+                        break
                     except Exception:
                         logger.exception("CV frame processing failed; skipping frame.")
                 delivery.cancel()
@@ -843,6 +868,20 @@ class CVDaemon(Daemon):
 
     def worker_arguments(self):
         return (self.context.drive,)
+
+    def _start_worker(self):
+        global ocr
+        self._ocr_worker = OCRWorker()
+        ocr = self._ocr_worker
+        self.ns.worker_starting = True
+        self.ns.worker_started_at = time.time()
+        self.ns.heartbeat = self.ns.worker_started_at
+        super()._start_worker()
+
+    async def worker_stopping(self):
+        worker = getattr(self, "_ocr_worker", None)
+        if worker is not None:
+            await asyncio.to_thread(worker.close)
 
     async def initialize_control(self):
         folder = Path(self._endpoints["CVDaemon"]).parent / "cv-previews"
@@ -980,7 +1019,14 @@ class CVDaemon(Daemon):
         with self._cv_lock:
             frame = self._cv_state["frame"]
             age = time.monotonic() - self._cv_state["at"]
-        return {"ready": bool(worker["ready"] and frame > 0 and 0 <= age <= 5)}
+        return {
+            "ready": bool(
+                worker["ready"]
+                and not self.ns.workload_suspended
+                and frame > 0
+                and 0 <= age <= 5
+            )
+        }
 
     async def _wait_frame(self, wait, scene_id=None, quick=False):
         if (
@@ -1078,12 +1124,9 @@ class CV:
     def _recognize(gray):
         """Run OCR on a grayscale image and return the recognized lines."""
         engine = get_ocr()
-        if not hasattr(engine, "predict"):
-            # PaddleOCR 2.x is still installed; `pip install -e .` upgrades it
-            result = engine.ocr(gray, cls=True)
-            return "\n".join(line[1][0] for page in result for line in page or [])
-        result = engine.predict(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
-        return "\n".join(text for page in result for text in page["rec_texts"])
+        if isinstance(engine, OCRWorker):
+            return engine.recognize(gray)
+        return _recognize_engine(engine, gray)
 
     @staticmethod
     def scrape_text(buffer, *_, x=0, y=0, w=1920, h=1080):

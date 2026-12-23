@@ -1,6 +1,8 @@
 import asyncio
 import io
 import multiprocessing
+import os
+import sys
 import time
 from types import SimpleNamespace
 
@@ -145,6 +147,23 @@ def test_real_cv_child_control_freshness_and_restart(tmp_path, monkeypatch):
                     )
                 ) == {"accepted": False}
 
+                supervisor_pid = daemon.process.pid
+                assert await client.request("CVDaemon", "suspend_workload") == {
+                    "suspended": True
+                }
+                assert (
+                    daemon.process.is_alive() and daemon.process.pid == supervisor_pid
+                )
+                assert (await client.request("CVDaemon", "ready"))["ready"]
+                assert not (await client.request("CVDaemon", "workload_status"))[
+                    "running"
+                ]
+                assert await client.request("CVDaemon", "resume_workload") == {
+                    "suspended": False
+                }
+                assert daemon.process.pid == supervisor_pid
+                await frame(1)
+
                 await client.request("CVDaemon", "restart")
                 async with asyncio.timeout(2):
                     while True:
@@ -197,6 +216,76 @@ def test_real_cv_child_control_freshness_and_restart(tmp_path, monkeypatch):
                 )
                 assert result["restart_required"] is False
                 assert not daemon.ns.configuration_pending
+
+            try:
+                asyncio.run(run())
+            finally:
+                stop(daemon)
+    finally:
+        ring.close(unlink=True)
+
+
+@pytest.mark.parametrize("initially_suspended", [False, True])
+def test_cv_supervisor_reaps_ocr_child_on_suspend_and_restarts_it(
+    tmp_path, monkeypatch, initially_suspended
+):
+    from test_ocr_worker import FAKE_WORKER
+
+    from cycv import cv
+    from cycv.ocr_worker import OCRWorker
+
+    shape = (12, 16, 3)
+    monkeypatch.setattr(cv.FB0, "shape", lambda: shape)
+    monkeypatch.setattr(cv.os, "nice", lambda value: None)
+    ring = FrameRing(shape)
+    try:
+        with multiprocessing.Manager() as manager:
+            dman = manager_for(tmp_path, manager, ring, "CVDaemon")
+            dman.process_state = SimpleNamespace(
+                stopped={"cv"} if initially_suspended else set()
+            )
+            dman.uns.ocr_pids = []
+
+            class FakeOCR(OCRWorker):
+                def __init__(self):
+                    super().__init__([sys.executable, "-c", FAKE_WORKER])
+
+                def start(self):
+                    result = super().start()
+                    dman.uns.ocr_pids = [*dman.uns.ocr_pids, self._process.pid]
+                    return result
+
+            monkeypatch.setattr(cv, "OCRWorker", FakeOCR)
+            daemon = cv.CVDaemon(dman)
+
+            async def wait_pids(count):
+                async with asyncio.timeout(10):
+                    while len(dman.uns.ocr_pids) < count:
+                        await asyncio.sleep(0.05)
+                return list(dman.uns.ocr_pids)
+
+            async def run():
+                client = Client(dman.endpoints, backoff=0)
+                await ready(client, "CVDaemon")
+                if initially_suspended:
+                    assert not dman.uns.ocr_pids
+                    assert (await client.request("CVDaemon", "workload_status")) == {
+                        "running": False,
+                        "suspended": True,
+                    }
+                    await client.request("CVDaemon", "resume_workload")
+                first = (await wait_pids(1))[0]
+                supervisor = daemon.process.pid
+                assert await client.request("CVDaemon", "suspend_workload") == {
+                    "suspended": True
+                }
+                with pytest.raises(ProcessLookupError):
+                    os.kill(first, 0)
+                assert daemon.process.is_alive() and daemon.process.pid == supervisor
+                await client.request("CVDaemon", "resume_workload")
+                second = (await wait_pids(2))[1]
+                assert second != first
+                assert daemon.process.pid == supervisor
 
             try:
                 asyncio.run(run())

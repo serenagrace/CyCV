@@ -4,12 +4,29 @@ import csv
 import logging
 
 import discord
-from cynthia.utils.auth import nonglobal_command
 from cynthia.utils.namespace import Namespace
 from discord import app_commands
 
 logger = logging.getLogger(__name__)
 POKEMON_DATASET = "pokemonDB_dataset.csv"
+
+
+def allowed_lookup(legacy_name):
+    async def predicate(interaction):
+        if interaction.guild is None or any(
+            interaction.client.perms_check(
+                interaction, perm="allowed_commands", command=name
+            )
+            for name in (interaction.command.qualified_name, legacy_name)
+        ):
+            return True
+        raise app_commands.CheckFailure("This Pokémon command is not allowed here.")
+
+    def decorate(func):
+        func.__legacy_command_name__ = legacy_name
+        return app_commands.check(predicate)(func)
+
+    return decorate
 
 
 class SerebiiParser:
@@ -38,10 +55,14 @@ class PokemonDB:
 
     def apps(self):
         """Return Pokémon lookup commands and their species autocomplete."""
+        pokemon_group = app_commands.Group(
+            name="pokemon",
+            description="Look up Pokémon information.",
+            default_permissions=discord.Permissions(send_messages=True),
+        )
 
-        @app_commands.command()
-        @app_commands.default_permissions(send_messages=True)
-        @nonglobal_command()
+        @pokemon_group.command(name="info")
+        @allowed_lookup("pokemon")
         async def pokemon(interaction: discord.Interaction, species: str):
             """Show type, abilities, catch rate, and EV yield for a species."""
             species = species.replace("_", " ")
@@ -59,9 +80,8 @@ class PokemonDB:
 
             await interaction.response.send_message(embed=embed)
 
-        @app_commands.command()
-        @app_commands.default_permissions(send_messages=True)
-        @nonglobal_command()
+        @pokemon_group.command(name="ev")
+        @allowed_lookup("ev")
         async def ev(interaction: discord.Interaction, species: str):
             """Show the EV yield for a Pokémon species."""
             species = species.replace("_", " ")
@@ -87,7 +107,7 @@ class PokemonDB:
             ]
             return choices[:10]
 
-        return (pokemon, ev)
+        return (pokemon_group,)
 
 
 __application__ = [PokemonDB]
